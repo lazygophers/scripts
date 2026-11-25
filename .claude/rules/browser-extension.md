@@ -7,7 +7,8 @@
   出处，webgrab 一手文档再定设计。
 - **三包依赖钉精确版本，不用 `^`**：`^` 会飘进 npm 已 deprecate 的坏版本（如
   lodash-es 4.18.0）。shared/browse/viewer 全部去 `^`，viewer 用 `overrides` 把
-  lodash-es 钉回 4.17.23。
+  lodash-es 钉回 4.17.23。出现 "Bad release. Please use lodash-es@4.17.23 instead"
+  时检查依赖是否带 `^`，钉回精确版本。
 - **@mermaid-js/parser 在本机 npm 解包会丢 `dist/*.mjs`**：tarball 完整、
   `--force` / `--prefer-online` 均复现、根因未明。构建报
   `Could not resolve "@mermaid-js/parser"` 时 `npm install` 修不回来；补法 = 下载
