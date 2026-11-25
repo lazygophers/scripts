@@ -21,10 +21,8 @@ python3 -m unittest discover -s tests -q   # 串行，调试单个用例时更�
   改为 mock `Path.glob`）。夹具自建或 mock，不假设本机文件系统的历史状态。
 - **测试名要兑现承诺。** 测试名说的场景（如 `test_bad_line_ignored` 的"坏行"）必须真出现在用例里。
   测什么名就写什么，或改名。
-- **新增 `bin/<name>` 必须同时写进 `pyproject.toml` 的 `[project.scripts]`**，否则 uvx 用户
-  用不到。同样由 `tests/test_meta.py` 守着。
-- **性能测试不许掐表。** 绝对秒数在满载机器上假失败，「相对裸解释器的倍数」波动太大，
-  阈值只能放到没有拦截力的位置。改量确定性的东西：`tests/test_perf.py` 量的是启动要 import
+- **新增 `bin/<name>` 必须同时写进 `pyproject.toml` 的 `[project.scripts]`**。同样由 `tests/test_meta.py` 守着。
+- **性能测试不许掐表。** 改量确定性的东西：`tests/test_perf.py` 量的是启动要 import
   多少个模块（`list_branch` 258 个，加一行 `import requests` 直接变 443）和导入图里有没有
   HTTP 栈。
 - **整套套件的 A/B 对比用交错轮次 + user CPU，不看单次墙钟。** 同一台机器连跑墙钟有
