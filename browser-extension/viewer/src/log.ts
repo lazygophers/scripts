@@ -96,9 +96,14 @@ function filters(doc: Document, view: HTMLElement, present: Set<Level>): HTMLEle
   return bar;
 }
 
-function row(doc: Document, line: Line, tree: HTMLElement | null): HTMLElement {
+function row(doc: Document, line: Line, tree: HTMLElement | null, no: number): HTMLElement {
   const item = doc.createElement("div");
   item.className = line.level === null ? "lfv-log-row" : `lfv-log-row lfv-log-${line.level}`;
+
+  // 行号是独立一格，设置里关行号时整列一起消失。
+  const cell = doc.createElement("span");
+  cell.className = "lfv-log-no";
+  cell.textContent = String(no);
 
   const time = doc.createElement("span");
   time.className = "lfv-log-time";
@@ -118,7 +123,7 @@ function row(doc: Document, line: Line, tree: HTMLElement | null): HTMLElement {
     message.append(head, tree);
   }
 
-  item.append(time, level, message);
+  item.append(cell, time, level, message);
   return item;
 }
 
@@ -140,8 +145,8 @@ export async function renderLog(doc: Document, text: string): Promise<HTMLElemen
     : null;
 
   const present = new Set(lines.flatMap((line) => (line.level === null ? [] : [line.level])));
-  const rows = lines.map((line) =>
-    row(doc, line, renderTree === null || line.json === undefined ? null : renderTree(doc, line.json)),
+  const rows = lines.map((line, i) =>
+    row(doc, line, renderTree === null || line.json === undefined ? null : renderTree(doc, line.json), i + 1),
   );
 
   const host = doc.createElement("div");

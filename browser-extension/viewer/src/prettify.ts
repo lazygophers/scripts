@@ -141,9 +141,9 @@ function swap(doc: Document, plain: HTMLElement[], pretty: () => HTMLElement[], 
   ensureStylesheet(doc);
   wireSearch(doc);
   wireTheme(doc);
-  const button = makeButton(doc, on ? "原始" : "美化", () => swap(doc, plain, pretty, !on), "8px");
-  // 主题 / 复制按钮只在美化档出现：切回「原始」是要看浏览器原来的样子，那时页面上不该有扩展的 UI。
-  const nodes = on ? [...pretty(), makeThemeButton(doc), makeFileCopyButton(doc), button] : [...plain, button];
+  // 图钉两档都在：切回「原始」后它是回美化档的唯一入口，菜单里收着其余扩展 UI。
+  const pin = makeSettingsPin(doc, plain, pretty, on);
+  const nodes = on ? [...pretty(), pin] : [...plain, pin];
   doc.documentElement.classList.toggle("lfv-on", on);
   doc.body.replaceChildren(...nodes);
   if (on) wireLinkCards(doc);
@@ -198,22 +198,116 @@ const themed = new WeakSet<Document>();
 function wireTheme(doc: Document): void {
   if (themed.has(doc)) return;
   themed.add(doc);
-  const paint = (settings: { theme: string; style: string; custom: Parameters<typeof applyTheme>[3] }) =>
+  const paint = (settings: {
+    theme: string;
+    style: string;
+    custom: Parameters<typeof applyTheme>[3];
+    lineNumbers: boolean;
+  }) => {
     applyTheme(doc, settings.theme, settings.style, settings.custom);
+    paintLineNumbers(doc, settings.lineNumbers);
+  };
   void readSettings().then(paint);
   onSettingsChange(paint);
 }
 
-/** 主题按钮：点开浮出主题列表，挨着「原始 / 美化」那个开关。 */
-function makeThemeButton(doc: Document): HTMLElement {
-  const button = makeButton(doc, "主题", () => toggleThemeMenu(doc, button), "64px");
-  // 和「原始 / 美化」用不同的类名：那个类名是「切换渲染」的唯一标识，测试和用户脚本
-  // 都按它找按钮，两个按钮共用一个类名会让 `querySelector` 抓错人。
-  button.className = "lfv-theme-toggle";
+const PIN_ID = "lfv-settings-pin";
+const SETTINGS_MENU_ID = "lfv-settings-menu";
+
+/** 图钉在页面里被拖到过的位置。同一页来回切原始/美化时钉在原地，不跳回右下角。 */
+const pinPos = new WeakMap<Document, { left: number; top: number }>();
+
+/** 图钉离视口四边留的边距：初始位置和拖动钳制都用它，钉不贴边也不被拖出可视区。 */
+const PIN_MARGIN = 16;
+
+/**
+ * 右下角的圆形图钉按钮：点开设置菜单，按住拖动换位置。
+ *
+ * 拖动和点击用 4px 阈值区分——松手后浏览器补发的 click 也要拦下来，不然拖完菜单就弹开了。
+ * 用指针事件而不是 mouse 事件：触摸和笔走同一条路。
+ */
+function makeSettingsPin(
+  doc: Document,
+  plain: HTMLElement[],
+  pretty: () => HTMLElement[],
+  on: boolean,
+): HTMLElement {
+  const button = doc.createElement("button");
+  button.type = "button";
+  button.id = PIN_ID;
+  button.className = "lfv-pin";
+  button.textContent = "✦";
+  button.title = "设置";
+  button.setAttribute("aria-label", "设置");
+  button.setAttribute("aria-expanded", "false");
+  const saved = pinPos.get(doc);
+  button.setAttribute(
+    "style",
+    `position:fixed;right:${PIN_MARGIN}px;bottom:${PIN_MARGIN}px;z-index:2147483647;width:40px;height:40px;` +
+      "border-radius:50%;border:1px solid var(--border);background:var(--card);color:var(--foreground);" +
+      "font:18px/1 system-ui,sans-serif;cursor:pointer;box-shadow:0 4px 14px rgb(0 0 0 / 0.3);touch-action:none;" +
+      (saved ? `left:${saved.left}px;top:${saved.top}px;right:auto;bottom:auto;` : ""),
+  );
+
+  let dragFrom: { x: number; y: number; left: number; top: number } | null = null;
+  let moved = false;
+  const viewport = () => ({
+    w: doc.defaultView?.innerWidth ?? 0,
+    h: doc.defaultView?.innerHeight ?? 0,
+  });
+  button.addEventListener("pointerdown", (event) => {
+    const e = event as PointerEvent;
+    if (e.button !== 0) return;
+    const rect = button.getBoundingClientRect();
+    dragFrom = { x: e.clientX, y: e.clientY, left: rect.left, top: rect.top };
+    moved = false;
+    button.setPointerCapture?.(e.pointerId);
+    e.preventDefault();
+  });
+  button.addEventListener("pointermove", (event) => {
+    if (dragFrom === null) return;
+    const e = event as PointerEvent;
+    const dx = e.clientX - dragFrom.x;
+    const dy = e.clientY - dragFrom.y;
+    if (!moved && Math.hypot(dx, dy) < 4) return;
+    moved = true;
+    const { w, h } = viewport();
+    const left = Math.max(PIN_MARGIN, Math.min(dragFrom.left + dx, w - button.offsetWidth - PIN_MARGIN));
+    const top = Math.max(PIN_MARGIN, Math.min(dragFrom.top + dy, h - button.offsetHeight - PIN_MARGIN));
+    button.style.left = `${left}px`;
+    button.style.top = `${top}px`;
+    button.style.right = "auto";
+    button.style.bottom = "auto";
+    pinPos.set(doc, { left, top });
+  });
+  const endDrag = (event: PointerEvent) => {
+    dragFrom = null;
+    button.releasePointerCapture?.(event.pointerId);
+  };
+  button.addEventListener("pointerup", endDrag);
+  button.addEventListener("pointercancel", endDrag);
+  button.addEventListener("click", () => {
+    if (moved) {
+      moved = false; // 拖完松手浏览器会补发一次 click，那一次不算点击。
+      return;
+    }
+    toggleSettingsMenu(doc, button, plain, pretty, on);
+  });
   return button;
 }
 
-const MENU_ID = "lfv-theme-menu";
+const HEAD_STYLE =
+  "padding:6px 9px 3px;color:var(--muted-foreground);font-size:11px;letter-spacing:.08em";
+const ROW_STYLE =
+  "display:block;width:100%;padding:6px 9px;border:0;border-radius:6px;cursor:pointer;" +
+  "text-align:left;font:inherit;background:none;color:inherit";
+
+function menuHead(doc: Document, menu: HTMLElement, title: string): void {
+  const head = doc.createElement("div");
+  head.setAttribute("style", HEAD_STYLE);
+  head.textContent = title;
+  menu.append(head);
+}
 
 /** 菜单里的一段：一行小标题 + 若干可点的行。点完收起菜单，页面靠存储变更自己跟上。 */
 function section(
@@ -224,24 +318,14 @@ function section(
   current: string,
   pick: (id: string) => void,
 ): void {
-  const head = doc.createElement("div");
-  head.setAttribute(
-    "style",
-    "padding:6px 9px 3px;color:var(--muted-foreground);font-size:11px;letter-spacing:.08em",
-  );
-  head.textContent = title;
-  menu.append(head);
+  menuHead(doc, menu, title);
 
   for (const [id, name, hint] of rows) {
     const row = doc.createElement("button");
     row.type = "button";
     row.dataset[title === "配色" ? "palette" : "style"] = id;
     row.dataset["theme"] = id;
-    row.setAttribute(
-      "style",
-      "display:block;width:100%;padding:6px 9px;border:0;border-radius:6px;cursor:pointer;" +
-        "text-align:left;font:inherit;background:none;color:inherit",
-    );
+    row.setAttribute("style", ROW_STYLE);
     row.textContent = id === current ? `${name} ·` : name;
     row.title = hint;
     row.addEventListener("click", () => {
@@ -252,76 +336,163 @@ function section(
   }
 }
 
-function toggleThemeMenu(doc: Document, anchor: HTMLElement): void {
-  const open = doc.getElementById(MENU_ID);
+function paintLineNumbers(doc: Document, enabled: boolean): void {
+  doc.documentElement.classList.toggle("lfv-no-line-numbers", !enabled);
+  const row = doc.getElementById("lfv-line-numbers-row");
+  if (row === null) return;
+  row.setAttribute("aria-pressed", String(enabled));
+  row.textContent = enabled ? "行号：开" : "行号：关";
+}
+
+/**
+ * 图钉的设置菜单，从图钉往上弹，两级结构。
+ *
+ * 一级四项：主题 ›、行号开关、美化开关、复制 ›；主题和复制点进二级子菜单，
+ * 二级顶部一个「‹ 返回」。关闭有三条路：再点一次图钉、点菜单外任何地方、按 Escape——
+ * Escape（和 ←）在二级先回一级，在一级才是关菜单。所有路都走同一个 close，
+ * 监听跟着菜单一起退场，不留在文档上。行全是原生 button，键盘可走。
+ */
+function toggleSettingsMenu(
+  doc: Document,
+  pin: HTMLElement,
+  plain: HTMLElement[],
+  pretty: () => HTMLElement[],
+  on: boolean,
+): void {
+  const open = doc.getElementById(SETTINGS_MENU_ID);
   if (open !== null) {
     open.remove();
+    pin.setAttribute("aria-expanded", "false");
     return;
   }
+
   const menu = doc.createElement("div");
-  menu.id = MENU_ID;
+  menu.id = SETTINGS_MENU_ID;
+  const rect = pin.getBoundingClientRect();
   menu.setAttribute(
     "style",
-    "position:fixed;top:36px;right:8px;z-index:2147483647;min-width:200px;" +
+    `position:fixed;left:${Math.max(8, rect.left - 100)}px;` +
+      `bottom:${(doc.defaultView?.innerHeight ?? 0) - rect.top + 8}px;` +
+      "z-index:2147483647;min-width:200px;max-height:60vh;overflow:auto;" +
       "padding:4px;border:1px solid var(--border);border-radius:8px;" +
       "background:var(--card);color:var(--foreground);" +
       "box-shadow:0 10px 30px rgb(0 0 0 / 0.25);font:13px/1.5 system-ui,sans-serif",
   );
 
-  void readSettings().then((settings) => {
+  const row = (label: string) => {
+    const item = doc.createElement("button");
+    item.type = "button";
+    item.setAttribute("style", ROW_STYLE);
+    item.textContent = label;
+    return item;
+  };
+  const backRow = (show: () => void) => {
+    const back = row("‹ 返回");
+    back.dataset["menuBack"] = "";
+    back.addEventListener("click", show);
+    return back;
+  };
+
+  const renderHome = () => {
+    page = "home";
+    menu.replaceChildren();
+
+    const themeRow = row("主题 ›");
+    themeRow.dataset["menuPage"] = "theme";
+    themeRow.addEventListener("click", () => renderTheme());
+    menu.append(themeRow);
+
+    const enabled = !doc.documentElement.classList.contains("lfv-no-line-numbers");
+    const lineRow = row(enabled ? "行号：开" : "行号：关");
+    lineRow.id = "lfv-line-numbers-row";
+    lineRow.setAttribute("aria-pressed", String(enabled));
+    lineRow.addEventListener("click", () => {
+      const next = lineRow.getAttribute("aria-pressed") !== "true";
+      paintLineNumbers(doc, next);
+      void writeSettings({ lineNumbers: next });
+    });
+    menu.append(lineRow);
+
+    const viewRow = row(on ? "切到原始" : "切到美化");
+    viewRow.id = "lfv-view-toggle-row";
+    viewRow.addEventListener("click", () => swap(doc, plain, pretty, !on));
+    menu.append(viewRow);
+
+    const copyRowEntry = row("复制 ›");
+    copyRowEntry.dataset["menuPage"] = "copy";
+    copyRowEntry.addEventListener("click", () => renderCopy());
+    menu.append(copyRowEntry);
+  };
+
+  const renderTheme = () => {
+    page = "theme";
+    menu.replaceChildren(backRow(renderHome));
     // 两段：上面挑配色，下面挑版面。它们互相独立，所以分开列而不是列出 32 种组合。
-    section(doc, menu, "配色", [
-      ...PALETTES.map((p) => [p.id, p.name, p.hint] as const),
-      ["custom", "自定义", "在设置页里自己调"] as const,
-    ], settings.theme, (id) => void writeSettings({ theme: id }));
-    section(doc, menu, "风格", STYLES.map((s) => [s.id, s.name, s.hint] as const),
-      settings.style, (id) => void writeSettings({ style: id }));
-  });
+    void readSettings().then((settings) => {
+      if (!menu.isConnected || page !== "theme") return;
+      section(doc, menu, "配色", [
+        ...PALETTES.map((p) => [p.id, p.name, p.hint] as const),
+        ["custom", "自定义", "在设置页里自己调"] as const,
+      ], settings.theme, (id) => void writeSettings({ theme: id }));
+      section(doc, menu, "风格", STYLES.map((s) => [s.id, s.name, s.hint] as const),
+        settings.style, (id) => void writeSettings({ style: id }));
+    });
+  };
 
-  anchor.after(menu);
-  // 点别处就收起来。`once` 让这个监听自己退场，不用手动摘。
-  doc.defaultView?.setTimeout(() => {
-    doc.addEventListener("click", (event) => {
-      if (!(event.target as Element | null)?.closest?.(`#${MENU_ID}`)) menu.remove();
-    }, { once: true });
-  }, 0);
-}
+  const renderCopy = () => {
+    page = "copy";
+    menu.replaceChildren(backRow(renderHome));
+    const url = sourceUrl(doc);
+    // 路径是浏览器编码过的，人要抄的是解码后的名字。
+    const path = new URL(url).pathname;
+    const name = decodeURIComponent(path.split("/").filter((p) => p !== "").pop() ?? "");
+    // 文件所在文件夹：截到最后一段斜杠（含），目录页就是它自己。带协议，和完整路径一个形态。
+    const folder = `${new URL(url).protocol}//${decodeURIComponent(path.slice(0, path.lastIndexOf("/") + 1))}`;
+    menu.append(
+      copyRow(doc, "复制文件名", name),
+      copyRow(doc, "复制完整路径", url),
+      copyRow(doc, "复制文件夹", folder),
+    );
+    const text = sources.get(doc);
+    if (text !== undefined) menu.append(copyRow(doc, "复制文件内容", text));
+  };
 
-/** 复制按钮：挨着「主题」，点开浮出文件名 / 完整路径两条（右上角弹窗）。 */
-function makeFileCopyButton(doc: Document): HTMLElement {
-  const button = makeButton(doc, "复制", () => toggleCopyMenu(doc, button), "128px");
-  button.className = "lfv-copy-toggle";
-  return button;
-}
+  let page = "home";
+  renderHome();
 
-const COPY_MENU_ID = "lfv-copy-menu";
+  pin.after(menu);
+  pin.setAttribute("aria-expanded", "true");
 
-function toggleCopyMenu(doc: Document, anchor: HTMLElement): void {
-  const open = doc.getElementById(COPY_MENU_ID);
-  if (open !== null) {
-    open.remove();
-    return;
-  }
-  const url = sourceUrl(doc);
-  // 路径是浏览器编码过的，人要抄的是解码后的名字。
-  const name = decodeURIComponent(new URL(url).pathname.split("/").filter((p) => p !== "").pop() ?? "");
-  const menu = doc.createElement("div");
-  menu.id = COPY_MENU_ID;
-  menu.setAttribute(
-    "style",
-    "position:fixed;top:36px;right:128px;z-index:2147483647;min-width:200px;" +
-      "padding:4px;border:1px solid var(--border);border-radius:8px;" +
-      "background:var(--card);color:var(--foreground);" +
-      "box-shadow:0 10px 30px rgb(0 0 0 / 0.25);font:13px/1.5 system-ui,sans-serif",
-  );
-  menu.append(copyRow(doc, "复制文件名", name), copyRow(doc, "复制完整路径", url));
-  anchor.after(menu);
-  // 点别处就收起来，同上面主题菜单。
-  doc.defaultView?.setTimeout(() => {
-    doc.addEventListener("click", (event) => {
-      if (!(event.target as Element | null)?.closest?.(`#${COPY_MENU_ID}`)) menu.remove();
-    }, { once: true });
-  }, 0);
+  const close = () => {
+    menu.remove();
+    pin.setAttribute("aria-expanded", "false");
+    doc.removeEventListener("click", outside, true);
+    doc.removeEventListener("keydown", onKey, true);
+  };
+  // 菜单可能先被里面的行自己关掉；监听发现自己服务过的菜单已不在文档时自行退场。
+  const outside = (event: MouseEvent) => {
+    if (!menu.isConnected) {
+      close();
+      return;
+    }
+    const target = event.target as Element | null;
+    if (target?.closest?.(`#${SETTINGS_MENU_ID}`) || target?.closest?.(`#${PIN_ID}`)) return;
+    close();
+  };
+  const onKey = (event: Event) => {
+    const key = (event as KeyboardEvent).key;
+    // 二级里 Escape / ← 先回一级；一级上 Escape 才是关菜单。
+    if (key === "Escape" || (key === "ArrowLeft" && page !== "home")) {
+      if (page !== "home") {
+        event.preventDefault();
+        renderHome();
+        return;
+      }
+      if (key === "Escape") close();
+    }
+  };
+  doc.addEventListener("click", outside, true);
+  doc.addEventListener("keydown", onKey, true);
 }
 
 /** 菜单里的一行：点了抄进剪贴板，成没成写在行自己身上；菜单开着方便连抄两条。 */
@@ -372,8 +543,12 @@ async function copyText(doc: Document, text: string): Promise<void> {
 
 /** 文件页：美化档每次都按原文重新渲染一遍，所以来回切不会留下上一次的状态。 */
 function mount(doc: Document, pre: HTMLElement, pretty: boolean): void {
+  sources.set(doc, pre.textContent ?? "");
   swap(doc, [pre], () => [render(doc, pre.textContent ?? "")], pretty);
 }
+
+/** 这一页展示的原文。设置菜单里的「复制文件内容」从这里取，markdown 等视图没有原文节点也不丢。 */
+const sources = new WeakMap<Document, string>();
 
 /**
  * 目录视图：先把浏览器那张表摘下来留着（切回「原始」时原样放回），再挂个空壳子异步填。
@@ -431,10 +606,14 @@ function render(doc: Document, text: string): HTMLElement {
   if (ext === "log") return renderLog(doc, text);
   const language = LANGS[ext];
   if (language === undefined) {
+    // 认不出的语法也按代码视图摆：行号列跟着设置走，正文不着色。
+    const wrap = doc.createElement("div");
+    wrap.className = "lfv-code";
     const view = doc.createElement("pre");
     view.className = "lfv-text";
     view.textContent = text;
-    return view;
+    wrap.append(makeCopyButton(doc, text), makeGutter(doc, text), view);
+    return wrap;
   }
   return renderCode(doc, text, language);
 }
@@ -512,13 +691,6 @@ function renderCode(doc: Document, text: string, language: string): HTMLElement 
   const wrap = doc.createElement("div");
   wrap.className = "lfv-code";
 
-  const gutter = doc.createElement("pre");
-  gutter.className = "lfv-gutter";
-  gutter.setAttribute("aria-hidden", "true");
-  // 末尾那个换行不算新的一行，空文件是 0 行。
-  const lines = text === "" ? 0 : text.replace(/\n$/, "").split("\n").length;
-  gutter.textContent = Array.from({ length: lines }, (_, i) => `${i + 1}`).join("\n");
-
   const view = doc.createElement("pre");
   view.className = "lfv-text";
   const code = doc.createElement("code");
@@ -531,8 +703,18 @@ function renderCode(doc: Document, text: string, language: string): HTMLElement 
   }
   view.append(code);
 
-  wrap.append(makeCopyButton(doc, text), gutter, view);
+  wrap.append(makeCopyButton(doc, text), makeGutter(doc, text), view);
   return wrap;
+}
+
+/** 行号列。末尾那个换行不算新的一行，空文件是 0 行。 */
+function makeGutter(doc: Document, text: string): HTMLElement {
+  const gutter = doc.createElement("pre");
+  gutter.className = "lfv-gutter";
+  gutter.setAttribute("aria-hidden", "true");
+  const lines = text === "" ? 0 : text.replace(/\n$/, "").split("\n").length;
+  gutter.textContent = Array.from({ length: lines }, (_, i) => `${i + 1}`).join("\n");
+  return gutter;
 }
 
 type CharacterEdit = "equal" | "delete" | "insert";

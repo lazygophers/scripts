@@ -104,11 +104,14 @@ test("unified diff 配对删增行并突出字符差异，保留元数据与不�
 test("整列全空的列排序：空格之间持平", () => {
   const dom = page("");
   const table = renderTable(dom.window.document, [["s"], [""], [""]]);
-  const th = table.querySelectorAll("th")[0] as HTMLElement;
+  const th = table.querySelector('th[data-column="0"]') as HTMLElement;
   (th.querySelector(".lfv-th-label") as HTMLElement).dispatchEvent(
     new dom.window.MouseEvent("click", { bubbles: true }),
   );
-  const values = Array.from(table.querySelectorAll("tbody td"), (td) => td.textContent);
+  const values = Array.from(
+    table.querySelectorAll("tbody td"),
+    (td) => (td.classList.contains("lfv-row-no") ? null : td.textContent),
+  ).filter((v) => v !== null);
   assert.deepEqual(values, ["", ""]);
 });
 
@@ -175,28 +178,31 @@ test("主题菜单：点开、点按钮收起、点菜单项落盘并收起；Ct
   show(doc, "file:///a.md", "# 标题\n\n正文");
   const tick = () => new Promise((r) => setImmediate(r));
 
-  // 主题按钮在美化档上，点开浮出菜单。
-  const themeButton = doc.querySelector(".lfv-theme-toggle") as HTMLElement;
-  assert.ok(themeButton);
-  themeButton.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
+  // 图钉在美化档上，点开浮出设置菜单（主题在菜单里）。
+  const pin = doc.querySelector(".lfv-pin") as HTMLElement;
+  assert.ok(pin);
+  pin.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
   await tick();
   await tick();
-  const menu = doc.getElementById("lfv-theme-menu");
+  const menu = doc.getElementById("lfv-settings-menu");
   assert.ok(menu, "点开应有菜单");
 
-  // 再点按钮：收起（不靠点别处）。
-  themeButton.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
-  assert.equal(doc.getElementById("lfv-theme-menu"), null);
+  // 再点图钉：收起（不靠点别处）。
+  pin.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
+  assert.equal(doc.getElementById("lfv-settings-menu"), null);
 
-  // 再开，点一个配色行：写存储、菜单收起。
-  themeButton.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
+  // 再开，进主题二级，点一个配色行：写存储、菜单收起。
+  pin.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
+  (doc.querySelector('[data-menu-page="theme"]') as HTMLElement).dispatchEvent(
+    new dom.window.MouseEvent("click", { bubbles: true }),
+  );
   await tick();
   await tick();
-  const row = doc.querySelector("#lfv-theme-menu [data-palette]") as HTMLElement;
+  const row = doc.querySelector("#lfv-settings-menu [data-palette]") as HTMLElement;
   row.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
   await tick();
   await tick();
-  assert.equal(doc.getElementById("lfv-theme-menu"), null);
+  assert.equal(doc.getElementById("lfv-settings-menu"), null);
 
   // 查找快捷键：只在美化档接管；别的键、裸 f 都不开。
   const press = (init: KeyboardEventInit) =>
@@ -223,11 +229,14 @@ test("引号字段后面跟裸 CR", () => {
 test("排序时空格子互相比较持平，且空格与非空格两个方向都排得出", () => {
   const dom = page("");
   const table = renderTable(dom.window.document, [["s"], [""], [""], ["a"], ["b"]]);
-  const th = table.querySelectorAll("th")[0] as HTMLElement;
+  const th = table.querySelector('th[data-column="0"]') as HTMLElement;
   (th.querySelector(".lfv-th-label") as HTMLElement).dispatchEvent(
     new dom.window.MouseEvent("click", { bubbles: true }),
   );
-  const values = Array.from(table.querySelectorAll("tbody td"), (td) => td.textContent);
+  const values = Array.from(
+    table.querySelectorAll("tbody td"),
+    (td) => (td.classList.contains("lfv-row-no") ? null : td.textContent),
+  ).filter((v) => v !== null);
   assert.deepEqual(values, ["a", "b", "", ""]);
 });
 
@@ -252,7 +261,7 @@ test("拖把手改列宽：按下、拖动、松开", () => {
   for (const [target, type, init] of events) {
     target.dispatchEvent(new dom.window.MouseEvent(type, init));
   }
-  const th = table.querySelector("th") as HTMLElement;
+  const th = table.querySelector('th[data-column="0"]') as HTMLElement;
   assert.equal(th.style.width, "50px", "10 + 60 - 10 = 50");
 });
 

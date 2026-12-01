@@ -6,6 +6,7 @@ import { clearChrome, installChrome, page, storageMock } from "./mock.ts";
 import { fileAccess, readSettings, renderSettings, writeSettings } from "../src/settings.ts";
 import { fileOf, rules } from "../src/intercept.ts";
 import { load } from "../src/page.ts";
+import { PALETTES } from "../src/themes.ts";
 
 /** 本轮开的标签页。欢迎页和展示页都是这么开出来的。 */
 let opened: string[] = [];
@@ -67,6 +68,7 @@ function settingsPage(url = "chrome-extension://viewer/settings.html") {
      <ol id="lfv-steps" hidden></ol>
      <p id="lfv-firefox" hidden></p>
      <label><input id="lfv-force" type="checkbox" /></label>
+     <label><input id="lfv-line-numbers" type="checkbox" /></label>
      <div id="lfv-palettes"></div>
      <div id="lfv-styles"></div>
      <div id="lfv-custom" hidden>
@@ -80,11 +82,12 @@ function settingsPage(url = "chrome-extension://viewer/settings.html") {
   );
 }
 
-test("设置默认是关的，改了之后存得住", async () => {
+test("强制拦截默认关闭、行号默认显示，设置改后存得住", async () => {
   const store = setup();
 
   const base = {
     force: false,
+    lineNumbers: true,
     theme: "pool",
     style: "manuscript",
     custom: { base: "pool", patch: {} },
@@ -96,6 +99,37 @@ test("设置默认是关的，改了之后存得住", async () => {
   // 存的是扩展自己的存储，浏览器重启照样在——这里用「换一个新进程再读一次」模拟。
   assert.deepEqual(await readSettings(), { ...base, force: true });
   assert.deepEqual(store.data["viewer-settings"], { ...base, force: true });
+});
+
+test("旧设置迁移到默认显示行号，并持久化覆盖值", async () => {
+  const store = setup({ stored: { "viewer-settings": { force: true } } });
+
+  assert.equal((await readSettings()).lineNumbers, true);
+  await writeSettings({ lineNumbers: false });
+  assert.deepEqual(store.data["viewer-settings"], {
+    force: true,
+    lineNumbers: false,
+    theme: "pool",
+    style: "manuscript",
+    custom: { base: "pool", patch: {} },
+  });
+});
+
+test("设置页行号开关持久化并响应其他页面的设置变更", async () => {
+  const store = setup();
+  const doc = settingsPage().window.document;
+  await renderSettings(doc);
+
+  const lineNumbers = doc.getElementById("lfv-line-numbers") as HTMLInputElement;
+  assert.equal(lineNumbers.checked, true);
+
+  lineNumbers.checked = false;
+  lineNumbers.dispatchEvent(new doc.defaultView!.Event("change"));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal((store.data["viewer-settings"] as { lineNumbers: boolean }).lineNumbers, false);
+
+  await writeSettings({ lineNumbers: true });
+  assert.equal(lineNumbers.checked, true);
 });
 
 test("设置页显示文件访问权限的真实状态", async () => {
@@ -276,7 +310,7 @@ test("不是本地文件、不是这条消息、没有标签页，后台一律�
   assert.equal(openLocal(null, 7), false);
 });
 
-test("现有与新增配色卡、原色许可出处和主题持久化", async () => {
+test("配色卡隐藏来源链接、保留许可元数据和主题持久化", async () => {
   const store = setup();
   const doc = settingsPage().window.document;
   await renderSettings(doc);
@@ -304,8 +338,8 @@ test("现有与新增配色卡、原色许可出处和主题持久化", async ()
   assert.equal(chips[7], "background: oklch(19% 0 0); color: oklch(93% 0 0)");
   assert.equal(palettes[8]?.querySelector(".lfv-chip")?.getAttribute("style"), "background:hsl(220 13% 18%);color:hsl(220 14% 71%)");
   assert.equal(palettes[10]?.querySelector(".lfv-chip")?.getAttribute("style"), "background:#1d2021;color:#ebdbb2");
-  assert.equal(doc.querySelectorAll("#lfv-palettes a").length, 11);
-  assert.ok(doc.querySelector("#lfv-palettes a[href*='LICENSE']"));
+  assert.equal(doc.querySelectorAll("#lfv-palettes a").length, 0);
+  assert.equal(PALETTES.filter((palette) => palette.source?.license).length, 11);
 
   palettes[18]?.click();
   styles[2]?.click();

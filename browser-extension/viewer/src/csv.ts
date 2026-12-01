@@ -74,11 +74,17 @@ export function renderTable(doc: Document, rows: string[][]): HTMLElement {
   table.className = "lfv-table";
   const thead = doc.createElement("thead");
   const headRow = doc.createElement("tr");
+  // 行号列在最前；有数据行才出现，空表保持零列。没有 data-column，点它不触发排序。
+  if (body.length > 0) {
+    const hash = doc.createElement("th");
+    hash.textContent = "#";
+    headRow.append(hash);
+  }
   for (const [i, name] of head.entries()) headRow.append(headCell(doc, name, i));
   thead.append(headRow);
 
   const tbody = doc.createElement("tbody");
-  for (const line of body) tbody.append(bodyRow(doc, line, head.length));
+  for (const [i, line] of body.entries()) tbody.append(bodyRow(doc, line, head.length, i + 1));
   table.append(thead, tbody);
 
   wireSort(doc, table, head.length);
@@ -103,10 +109,14 @@ function headCell(doc: Document, name: string, index: number): HTMLElement {
   return cell;
 }
 
-function bodyRow(doc: Document, line: string[], width: number): HTMLElement {
+function bodyRow(doc: Document, line: string[], width: number, no: number): HTMLElement {
   const tr = doc.createElement("tr");
   // 格子数对不上的行照样渲染，只是标出来：缺的留空，多的截掉。
   if (line.length !== width) tr.className = "lfv-row-ragged";
+  const cell = doc.createElement("td");
+  cell.className = "lfv-row-no";
+  cell.textContent = String(no);
+  tr.append(cell);
   for (let i = 0; i < width; i += 1) {
     const td = doc.createElement("td");
     const value = line[i];
@@ -131,8 +141,12 @@ function wireSort(doc: Document, table: HTMLElement, width: number): void {
     state.column = column;
 
     // 排的是行节点本身，不是重建：标记、列宽这些都跟着原样走。
+    // 每行第一格是行号，不参与排序——数据列从第二格起，列号才能和数据列对上。
     const tbody = table.querySelector("tbody") as HTMLTableSectionElement;
-    const lines = Array.from(tbody.rows, (r) => Array.from(r.cells, (c) => c.textContent ?? ""));
+    const lines = Array.from(
+      tbody.rows,
+      (r) => Array.from(r.cells).slice(1).map((c) => c.textContent ?? ""),
+    );
     const compare = comparator(lines, column);
     const order = lines.map((_, i) => i);
     order.sort((a, b) => compare(lines[a] ?? [], lines[b] ?? []));

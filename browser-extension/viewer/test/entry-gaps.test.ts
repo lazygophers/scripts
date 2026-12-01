@@ -221,6 +221,7 @@ test("settings-page.ts 入口能把设置页接上", async () => {
      <p id="lfv-firefox" hidden></p>
      <section id="lfv-welcome" hidden></section>
      <label><input id="lfv-force" type="checkbox" /></label>
+     <label><input id="lfv-line-numbers" type="checkbox" /></label>
      <div id="lfv-palettes"></div><div id="lfv-styles"></div>
      <div id="lfv-custom" hidden><select id="lfv-base"></select><div id="lfv-colors"></div><button id="lfv-reset"></button></div>
      <div id="lfv-spec-rows"></div><p id="lfv-spec-contrast"></p>`,

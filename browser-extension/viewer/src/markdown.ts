@@ -9,7 +9,7 @@
 import DOMPurify, { type WindowLike } from "dompurify";
 import { Marked, type Tokens } from "marked";
 
-import { DIALECTS } from "./dialects.ts";
+import { DIALECTS, DIALECTS_WITHOUT_FOOTNOTES } from "./dialects.ts";
 
 /** front matter：文件开头用三根横线围起来的一段元信息。 */
 const FRONT_MATTER = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
@@ -171,6 +171,36 @@ function spy(doc: Document, heads: HTMLElement[], links: HTMLElement[]): void {
 const ALLOWED_URI =
   /^(?:(?:(?:f|ht)tps?|mailto|tel|callto|sms|cid|xmpp|matrix|file):|[^a-z]|[a-z+.\-]+(?:[^a-z+.\-:]|$))/i;
 
+/** 不产出块级元素的顶层 token：空行、链接引用定义和 marked-footnote 空注入的占位。 */
+const INVISIBLE_TOKENS = new Set(["space", "def", "footnotes"]);
+
+/** 只数行数的 lexer：不带脚注方言——脚注文档反正整篇放弃行号（见下）。 */
+const lineLexer = new Marked(...DIALECTS_WITHOUT_FOOTNOTES, { gfm: true });
+
+/**
+ * 行号：给每个顶层块标上它在源文件里的起始行（`data-line`），CSS 把数字挂到块左缘外。
+ * 块数和 token 数对不上时（DOMPurify 摘掉元素、HTML 块拆出多个节点等边角）整篇放弃——
+ * 宁可没行号也不挂错号。
+ */
+function markSourceLines(body: string, article: HTMLElement, metaRows: number): void {
+  // 带脚注引用的文档：脚注定义块在纯方言 lexer 里会数成普通段落，对不上号，直接放弃。
+  if (/\[\^/.test(body)) return;
+  const blocks = Array.from(article.children).slice(metaRows) as HTMLElement[];
+  const tokens = lineLexer.lexer(body);
+  const visible = tokens.filter((token) => !INVISIBLE_TOKENS.has(token.type));
+  if (blocks.length !== visible.length) return;
+  // 行数按全部 token 累计（空行也是行），标注只落在产出元素的 token 上。
+  let line = 1;
+  let next = 0;
+  for (const token of tokens) {
+    if (token === visible[next]) {
+      (blocks[next] as HTMLElement).dataset["line"] = String(line);
+      next += 1;
+    }
+    line += token.raw.split("\n").length - 1;
+  }
+}
+
 /**
  * 渲染成一个 `<article>`。文档里原有的 HTML 片段会先过一遍 DOMPurify，
  * `<script>`、`onerror=` 这类东西在插进页面之前就被摘掉。
@@ -186,5 +216,6 @@ export function renderMarkdown(doc: Document, text: string, mdx = false): HTMLEl
   article.className = "lfv-md";
   article.innerHTML = html;
   if (meta.length > 0) article.prepend(metaTable(doc, meta));
+  markSourceLines(body, article, meta.length);
   return article;
 }

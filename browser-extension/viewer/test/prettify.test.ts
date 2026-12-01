@@ -5,6 +5,7 @@ import { afterEach, beforeEach, test } from "node:test";
 import { colorize } from "../src/highlight.ts";
 import { LAZY, classify, isDirectoryIndex, isPlainTextPage, prettify, show } from "../src/prettify.ts";
 import { clearChrome, installChrome, page, storageMock } from "./mock.ts";
+import { writeSettings } from "../src/settings.ts";
 
 /** 本轮 `getURL` 被问过的路径。用来证明非代码页从没去取过高亮包。 */
 let asked: string[] = [];
@@ -97,14 +98,20 @@ test("切回原始拿到的是浏览器原来那个节点，逐字节相同", ()
   const before = original.outerHTML;
 
   prettify(doc);
-  toggle(doc).click();
+  openMenu(doc);
+  (doc.getElementById("lfv-view-toggle-row") as HTMLElement).click();
 
   assert.equal(first(doc), original);
   assert.equal(first(doc).outerHTML, before);
   assert.equal(doc.documentElement.classList.contains("lfv-on"), false);
+  // 原始档只剩图钉一个扩展 UI——它是回美化档的唯一入口。
+  assert.equal(doc.querySelectorAll(".lfv-pin").length, 1);
+  assert.equal(doc.getElementById("lfv-settings-menu"), null);
 
-  // 再点一次回到美化，来回都成立。
-  toggle(doc).click();
+  // 再开菜单切回美化，来回都成立。
+  openMenu(doc);
+  assert.equal((doc.getElementById("lfv-view-toggle-row") as HTMLElement).textContent, "切到美化");
+  (doc.getElementById("lfv-view-toggle-row") as HTMLElement).click();
   assert.equal(doc.querySelector(".lfv-text")?.textContent, "package main");
   assert.ok(doc.documentElement.classList.contains("lfv-on"));
 });
@@ -146,7 +153,9 @@ test("拿不准的纯文本页只多一个「美化一下」按钮，点了才�
   toggle(doc).click();
 
   assert.equal(doc.querySelector(".lfv-text")?.textContent, "hello");
-  assert.equal(doc.querySelectorAll(".lfv-toggle").length, 1);
+  // 接管后扩展 UI 收进图钉一颗，不再散着「原始 / 美化」按钮。
+  assert.equal(doc.querySelectorAll(".lfv-toggle").length, 0);
+  assert.equal(doc.querySelectorAll(".lfv-pin").length, 1);
 });
 
 test("超过 2MB 只出原始文本加一个「强制美化」按钮", () => {
@@ -167,7 +176,8 @@ test("超过 2MB 只出原始文本加一个「强制美化」按钮", () => {
 test("原始 / 美化的选择不跨页记忆", () => {
   const first = textFile("file:///tmp/a.py", "print(1)");
   prettify(first.window.document);
-  toggle(first.window.document).click(); // 这一页切到原始
+  openMenu(first.window.document); // 这一页切到原始
+  (first.window.document.getElementById("lfv-view-toggle-row") as HTMLElement).click();
 
   const second = textFile("file:///tmp/b.py", "print(2)");
   prettify(second.window.document);
@@ -206,6 +216,50 @@ test("常见语言的源码文件着上色，每行左边有行号", async () =>
   assert.equal(code.textContent, 'package main\n\nfunc main() {\n\tprintln("hi")\n}\n');
 });
 
+test("菜单里的行号开关保存设置并跨页面同步到代码视图", async () => {
+  const store = storageMock();
+  const dom = textFile("file:///tmp/main.go", "package main\nfunc main() {}\n");
+  const doc = dom.window.document;
+  prettify(doc);
+
+  openMenu(doc);
+  const row = doc.getElementById("lfv-line-numbers-row") as HTMLElement;
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(row.getAttribute("aria-pressed"), "true");
+  assert.equal(doc.querySelector(".lfv-gutter")?.textContent, "1\n2");
+
+  row.click();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal((store.data["viewer-settings"] as { lineNumbers: boolean }).lineNumbers, false);
+  assert.equal(doc.documentElement.classList.contains("lfv-no-line-numbers"), true);
+  assert.equal(row.getAttribute("aria-pressed"), "false");
+
+  await writeSettings({ lineNumbers: true });
+  assert.equal(doc.documentElement.classList.contains("lfv-no-line-numbers"), false);
+  assert.equal(row.getAttribute("aria-pressed"), "true");
+});
+
+/** 点图钉打开设置菜单。菜单是同步挂上的，点完就在。 */
+function openMenu(doc: Document): HTMLElement {
+  const pin = doc.querySelector(".lfv-pin") as HTMLElement;
+  pin.click();
+  return doc.getElementById("lfv-settings-menu") as HTMLElement;
+}
+
+test("结构化数据语法错误源码也跟随行号设置", async () => {
+  const store = storageMock({ "viewer-settings": { lineNumbers: false } });
+  const dom = textFile("file:///tmp/broken.json", '{"a":,}');
+  const doc = dom.window.document;
+  prettify(doc);
+  for (let i = 0; i < 50 && doc.querySelector(".lfv-gutter") === null; i += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+
+  assert.ok(doc.querySelector(".lfv-gutter"));
+  assert.equal(doc.documentElement.classList.contains("lfv-no-line-numbers"), true);
+  assert.equal((store.data["viewer-settings"] as { lineNumbers: boolean }).lineNumbers, false);
+});
+
 test("复制按钮把全文放进剪贴板，不含行号，并给出反馈", async () => {
   const dom = textFile("file:///tmp/a.py", "print(1)\nprint(2)\n");
   const doc = dom.window.document;
@@ -229,14 +283,56 @@ test("复制按钮把全文放进剪贴板，不含行号，并给出反馈", as
   assert.equal(button.textContent, "已复制");
 });
 
-test("扩展名不是源码时不走代码视图，仍是纯文本", () => {
+test("纯文本视图同样有行号列，跟着行号设置走", () => {
   const dom = textFile("file:///tmp/notes.conf", "line one\nline two\n");
   const doc = dom.window.document;
 
   prettify(doc);
 
-  assert.equal(doc.querySelector(".lfv-code"), null);
+  // 不再是裸 pre：跟代码视图一样是行号列 + 正文。
   assert.equal(doc.querySelector(".lfv-text")?.textContent, "line one\nline two\n");
+  assert.equal(doc.querySelector(".lfv-gutter")?.textContent, "1\n2");
+  assert.equal(doc.documentElement.classList.contains("lfv-no-line-numbers"), false);
+});
+
+test("行号关掉后各视图都打上隐藏类", async () => {
+  storageMock({ "viewer-settings": { lineNumbers: false } });
+  const conf = textFile("file:///tmp/notes.conf", "a\nb\n");
+  prettify(conf.window.document);
+  // wireTheme 读存储是异步的，等那一拍落地。
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(conf.window.document.documentElement.classList.contains("lfv-no-line-numbers"), true);
+});
+
+test("真实 dist/viewer.css 下行号列可见，关掉才隐藏", async () => {
+  const { readFileSync } = await import("node:fs");
+  const css = readFileSync(new URL("../dist/viewer.css", import.meta.url), "utf8");
+  const dom = textFile("file:///tmp/main.go", "package main\nfunc main() {}\n");
+  const doc = dom.window.document;
+  const style = doc.createElement("style");
+  style.textContent = css;
+  doc.head.append(style);
+  storageMock();
+
+  prettify(doc);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+
+  const gutter = doc.querySelector(".lfv-gutter") as HTMLElement;
+  assert.equal(dom.window.getComputedStyle(gutter).display, "block", "默认启用：行号列不该被 CSS 隐藏");
+
+  doc.documentElement.classList.add("lfv-no-line-numbers");
+  assert.equal(dom.window.getComputedStyle(gutter).display, "none", "关闭态才隐藏");
+});
+
+test("扩展页路径（show）同样写行号类名，gutter 照常构建", async () => {
+  storageMock({ "viewer-settings": { lineNumbers: false } });
+  const dom = page("", { url: "chrome-extension://viewer/viewer.html?file=x" });
+  const doc = dom.window.document;
+  show(doc, "file:///tmp/a.go", "package main\n");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+
+  assert.equal(doc.documentElement.classList.contains("lfv-no-line-numbers"), true);
+  assert.ok(doc.querySelector(".lfv-gutter"), "gutter 在 DOM 里，靠 CSS 收起");
 });
 
 test("冷门语言不在合集里就返回 null，由调用方保留纯文本", () => {
@@ -304,6 +400,31 @@ test("常见 markdown 语法都排好版", async () => {
   assert.equal(host.querySelector("table td")?.textContent, "a");
   assert.ok(host.querySelector("hr"));
   assert.equal(host.querySelector("img")?.getAttribute("src"), "p.png");
+});
+
+test("markdown 视图块上标着源起始行号", async () => {
+  const source = ["# 标题", "", "正文一段。", "", "- 甲", "- 乙", ""].join("\n");
+  const dom = textFile("file:///tmp/notes.md", source);
+  const doc = dom.window.document;
+
+  prettify(doc);
+  const host = await rendered(doc);
+
+  assert.equal(host.querySelector("h1")?.getAttribute("data-line"), "1");
+  assert.equal(host.querySelector("p")?.getAttribute("data-line"), "3");
+  assert.equal(host.querySelector("ul")?.getAttribute("data-line"), "5");
+});
+
+test("行号关掉后 markdown 的行号标记还在 DOM 里，靠 CSS 收起", async () => {
+  storageMock({ "viewer-settings": { lineNumbers: false } });
+  const dom = textFile("file:///tmp/notes.md", "# 标题\n\n正文。\n");
+  const doc = dom.window.document;
+
+  prettify(doc);
+  const host = await rendered(doc);
+
+  assert.equal(doc.documentElement.classList.contains("lfv-no-line-numbers"), true);
+  assert.equal(host.querySelector("h1")?.getAttribute("data-line"), "1", "标记在 DOM 里，CSS 收起");
 });
 
 test("围栏代码块按标注的语言着色", async () => {
@@ -976,10 +1097,12 @@ async function csvPage(text: string, url = "file:///tmp/a.csv") {
   throw new Error("等不到表格渲染完成");
 }
 
-/** 表格正文，一行一个数组。 */
+/** 表格正文，一行一个数组（行号列不算数据，跳过）。 */
 const cells = (host: HTMLElement) =>
   Array.from(host.querySelectorAll("tbody tr"), (tr) =>
-    Array.from(tr.querySelectorAll("td"), (td) => td.textContent),
+    Array.from(tr.querySelectorAll("td"))
+      .filter((td) => !td.classList.contains("lfv-row-no"))
+      .map((td) => td.textContent),
   );
 
 test("csv 第一行当表头，其余是正文", async () => {
@@ -1005,21 +1128,21 @@ test("点表头排序，再点一次反向；数字列按数值大小排", async
   click(1);
   // 按数值：2 < 3 < 10。按字符会排成 10、2、3。
   assert.deepEqual(cells(host).map((r) => r[1]), ["2", "3", "10"]);
-  assert.equal(host.querySelectorAll("thead th")[1]?.getAttribute("data-sort"), "asc");
+  assert.equal(host.querySelector('th[data-column="1"]')?.getAttribute("data-sort"), "asc");
 
   click(1);
   assert.deepEqual(cells(host).map((r) => r[1]), ["10", "3", "2"]);
-  assert.equal(host.querySelectorAll("thead th")[1]?.getAttribute("data-sort"), "desc");
+  assert.equal(host.querySelector('th[data-column="1"]')?.getAttribute("data-sort"), "desc");
 
   // 换一列排，文字列按文字排，上一列的箭头让出来。
   click(0);
   assert.deepEqual(cells(host).map((r) => r[0]), ["桃", "梨", "苹果"].sort((a, b) => a.localeCompare(b)));
-  assert.equal(host.querySelectorAll("thead th")[1]?.hasAttribute("data-sort"), false);
+  assert.equal(host.querySelector('th[data-column="1"]')?.hasAttribute("data-sort"), false);
 });
 
 test("拖列边界改列宽", async () => {
   const { dom, host } = await csvPage("名字,数量\n苹果,3\n");
-  const th = host.querySelectorAll("thead th")[0] as HTMLElement;
+  const th = host.querySelector('thead th[data-column="0"]') as HTMLElement;
   // jsdom 没有排版，自己给这一列一个初始宽度。
   Object.defineProperty(th, "getBoundingClientRect", {
     configurable: true,
@@ -1283,11 +1406,13 @@ test("打开本地目录时换成美化后的列表，条目按类型给图标",
 test("切回原始拿回浏览器那张索引表", async () => {
   const { doc } = await dirPage(SAMPLE);
 
-  toggle(doc).click();
+  openMenu(doc);
+  (doc.getElementById("lfv-view-toggle-row") as HTMLElement).click();
   assert.equal(doc.documentElement.classList.contains("lfv-on"), false);
   assert.equal(doc.querySelectorAll("#tbody tr").length, 4);
 
-  toggle(doc).click();
+  openMenu(doc);
+  (doc.getElementById("lfv-view-toggle-row") as HTMLElement).click();
   assert.ok(doc.querySelector(".lfv-dir-table"));
 });
 
@@ -1659,17 +1784,19 @@ test("别处改了主题，这一页跟着换——不用刷新", async () => {
   assert.equal(doc.documentElement.dataset["lfvStyle"], "brief");
 });
 
-test("主题按钮列出全部配色并支持新系列持久化与实时预览", async () => {
+test("设置菜单列出全部配色并支持新系列持久化与实时预览", async () => {
   const { dom, doc, store } = await themedPage();
 
-  const button = doc.querySelector(".lfv-theme-toggle") as HTMLElement;
-  assert.equal(button.textContent, "主题");
-  assert.equal(button.classList.contains("lfv-toggle"), false);
+  const pin = doc.querySelector(".lfv-pin") as HTMLElement;
+  assert.equal(pin.tagName, "BUTTON", "键盘可操作：本体是原生按钮");
 
-  button.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
+  pin.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
+  (doc.querySelector('[data-menu-page="theme"]') as HTMLElement).dispatchEvent(
+    new dom.window.MouseEvent("click", { bubbles: true }),
+  );
   await new Promise((resolve) => setTimeout(resolve, 10));
 
-  const menu = doc.getElementById("lfv-theme-menu") as HTMLElement;
+  const menu = doc.getElementById("lfv-settings-menu") as HTMLElement;
   const palettes = [...menu.querySelectorAll("button[data-palette]")] as HTMLElement[];
   const styles = [...menu.querySelectorAll("button[data-style]")] as HTMLElement[];
   assert.deepEqual(
@@ -1687,9 +1814,10 @@ test("主题按钮列出全部配色并支持新系列持久化与实时预览",
   await new Promise((resolve) => setTimeout(resolve, 10));
 
   assert.equal((store.data["viewer-settings"] as { style: string }).style, "press");
-  assert.equal(doc.getElementById("lfv-theme-menu"), null);
+  assert.equal(doc.getElementById("lfv-settings-menu"), null);
 
-  button.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
+  pin.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
+  (doc.querySelector('[data-menu-page="theme"]') as HTMLElement).click();
   await new Promise((resolve) => setTimeout(resolve, 10));
   (doc.querySelector('[data-palette="ayu-dark"]') as HTMLElement).click();
   await new Promise((resolve) => setTimeout(resolve, 10));
@@ -1698,43 +1826,138 @@ test("主题按钮列出全部配色并支持新系列持久化与实时预览",
   assert.equal(doc.documentElement.dataset["lfvPalette"], "ayu-dark");
 });
 
-test("切回原始时主题按钮收起来，切回美化又回来", async () => {
-  const { doc } = await themedPage();
-  assert.ok(doc.querySelector(".lfv-theme-toggle"));
+test("菜单有三条关闭路：再点图钉、点菜单外、按 Escape", async () => {
+  const { dom, doc } = await themedPage();
+  const pin = doc.querySelector(".lfv-pin") as HTMLElement;
 
-  (doc.querySelector(".lfv-toggle") as HTMLElement).click();
-  assert.equal(doc.querySelector(".lfv-theme-toggle"), null);
+  pin.click();
+  assert.ok(doc.getElementById("lfv-settings-menu"));
+  pin.click();
+  assert.equal(doc.getElementById("lfv-settings-menu"), null);
 
-  (doc.querySelector(".lfv-toggle") as HTMLElement).click();
-  assert.ok(doc.querySelector(".lfv-theme-toggle"));
+  pin.click();
+  doc.body.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
+  assert.equal(doc.getElementById("lfv-settings-menu"), null);
+
+  pin.click();
+  doc.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "Escape" }));
+  assert.equal(doc.getElementById("lfv-settings-menu"), null);
 });
 
-test("复制按钮点开是文件名和完整路径两条，点了抄进剪贴板", async () => {
+test("菜单是两级的：一级四项，主题和复制进二级，返回和键盘导航都在", async () => {
+  const { dom, doc } = await themedPage();
+  const pin = doc.querySelector(".lfv-pin") as HTMLElement;
+  const menu = () => doc.getElementById("lfv-settings-menu") as HTMLElement;
+  const click = (el: Element) => el.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
+
+  // 一级四项，顺序固定。
+  pin.click();
+  const rows = [...menu().querySelectorAll(":scope > button")] as HTMLElement[];
+  assert.deepEqual(
+    rows.map((r) => r.textContent),
+    ["主题 ›", "行号：开", "切到原始", "复制 ›"],
+  );
+
+  // 主题二级：配色 + 风格，异步填进来。
+  click(rows[0]!);
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.ok(menu().querySelector("[data-palette]"), "主题二级列出配色");
+  assert.ok(menu().querySelector("[data-style]"), "主题二级列出风格");
+  assert.ok(menu().querySelector("[data-menu-back]"), "二级顶部有返回");
+
+  // 返回到一级，四项还在。
+  click(menu().querySelector("[data-menu-back]")!);
+  assert.equal((menu().querySelector('[data-menu-page="theme"]') as HTMLElement).textContent, "主题 ›");
+
+  // 复制二级：三条复制项。
+  click(menu().querySelector('[data-menu-page="copy"]')!);
+  const copyLabels = [...menu().querySelectorAll(":scope > button")]
+    .map((r) => (r as HTMLElement).textContent)
+    .filter((t) => t?.startsWith("复制"));
+  assert.deepEqual(copyLabels, ["复制文件名", "复制完整路径", "复制文件夹", "复制文件内容"]);
+
+  // Escape 在二级先回一级。
+  doc.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "Escape" }));
+  assert.ok(menu(), "二级按 Escape 回一级，不关菜单");
+  assert.ok(menu().querySelector('[data-menu-page="theme"]'));
+
+  // ← 同样能返回。
+  click(menu().querySelector('[data-menu-page="copy"]')!);
+  doc.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "ArrowLeft" }));
+  assert.ok(menu().querySelector('[data-menu-page="theme"]'), "ArrowLeft 回到一级");
+
+  // 一级上 Escape 才关菜单。
+  doc.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "Escape" }));
+  assert.equal(doc.getElementById("lfv-settings-menu"), null);
+});
+
+test("复制二级里连抄三条菜单不关，返回后仍可用", async () => {
   const { dom, doc } = await themedPage();
   const copied: string[] = [];
   Object.defineProperty(dom.window, "navigator", {
     value: { clipboard: { writeText: async (text: string) => { copied.push(text); } } },
     configurable: true,
   });
+  const pin = doc.querySelector(".lfv-pin") as HTMLElement;
+  const menu = () => doc.getElementById("lfv-settings-menu") as HTMLElement;
 
-  const button = doc.querySelector(".lfv-copy-toggle") as HTMLElement;
-  assert.equal(button.textContent, "复制");
-  button.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
+  pin.click();
+  (menu().querySelector('[data-menu-page="copy"]') as HTMLElement).click();
+  const rows = [...menu().querySelectorAll(":scope > button")]
+    .map((r) => r as HTMLElement)
+    .filter((r) => r.textContent?.startsWith("复制"));
+  for (const r of rows) r.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
   await new Promise((resolve) => setTimeout(resolve, 10));
 
-  const rows = [...doc.querySelectorAll("#lfv-copy-menu button")] as HTMLElement[];
-  assert.deepEqual(rows.map((row) => row.textContent), ["复制文件名", "复制完整路径"]);
-  rows[0]?.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
-  rows[1]?.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
-  await new Promise((resolve) => setTimeout(resolve, 10));
-  assert.deepEqual(copied, ["guide.md", "file:///tmp/docs/guide.md"]);
-  assert.deepEqual(rows.map((row) => row.textContent), ["已复制", "已复制"]);
+  assert.deepEqual(copied, [
+    "guide.md",
+    "file:///tmp/docs/guide.md",
+    "file:///tmp/docs/",
+    "# 标题\n\n一段正文。\n",
+  ]);
+  assert.deepEqual(rows.map((r) => r.textContent), ["已复制", "已复制", "已复制", "已复制"]);
+  assert.ok(menu(), "抄完菜单还开着，方便连抄");
+
+  (menu().querySelector("[data-menu-back]") as HTMLElement).click();
+  assert.ok(menu().querySelector('[data-menu-page="copy"]'), "返回一级后还能再进复制");
 });
 
-test("切回原始时复制按钮也收起来", async () => {
+test("图钉可拖动，拖完松手不弹菜单；原地点击才弹", async () => {
+  const { dom, doc } = await themedPage();
+  const pin = doc.querySelector(".lfv-pin") as HTMLElement;
+  const fire = (type: string, x: number, y: number) =>
+    pin.dispatchEvent(new dom.window.MouseEvent(type, { bubbles: true, clientX: x, clientY: y, button: 0 }));
+
+  // 初始钉在右下角，但不贴边：四周留 16px 边距。
+  assert.equal(pin.style.right, "16px");
+  assert.equal(pin.style.bottom, "16px");
+
+  // jsdom 里 getBoundingClientRect 全零：起点按 (0,0) 算，位移就是终点的 clientX/Y。
+  fire("pointerdown", 100, 100);
+  fire("pointermove", 140, 130);
+  fire("pointerup", 140, 130);
+  assert.equal(pin.style.left, "40px");
+  assert.equal(pin.style.top, "30px");
+  assert.equal(pin.style.right, "auto", "拖过之后不再钉在右下角");
+
+  fire("click", 140, 130);
+  assert.equal(doc.getElementById("lfv-settings-menu"), null, "拖完补发的 click 不算点击");
+
+  fire("pointerdown", 140, 130);
+  fire("pointerup", 140, 130);
+  fire("click", 140, 130);
+  assert.ok(doc.getElementById("lfv-settings-menu"), "没挪动就是点击，菜单弹开");
+});
+
+test("切回原始时菜单收起，只剩图钉供切回美化", async () => {
   const { doc } = await themedPage();
-  (doc.querySelector(".lfv-toggle") as HTMLElement).click();
-  assert.equal(doc.querySelector(".lfv-copy-toggle"), null);
+  assert.ok(doc.querySelector(".lfv-pin"));
+
+  openMenu(doc);
+  (doc.getElementById("lfv-view-toggle-row") as HTMLElement).click();
+  assert.equal(doc.getElementById("lfv-settings-menu"), null);
+  assert.equal(doc.documentElement.classList.contains("lfv-on"), false);
+  assert.ok(doc.querySelector(".lfv-pin"), "原始档仍留着图钉，否则回不去美化档");
 });
 
 test("正文里的本地链接悬停弹悬浮卡片：预览 + 复制文件名/路径", async () => {

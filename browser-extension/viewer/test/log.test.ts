@@ -94,6 +94,15 @@ test("只为文件里真出现过的级别生成开关", async () => {
   clearChrome();
 });
 
+test("每行带自己的行号，行号跟着行走", async () => {
+  installChrome({ runtime: { getURL: (p: string) => p } });
+  const dom = page("");
+  const host = await renderLog(dom.window.document, "info 一\nerror 二\n没有级别的一行\n");
+  const numbers = Array.from(host.querySelectorAll(".lfv-log-no"), (el) => el.textContent);
+  assert.deepEqual(numbers, ["1", "2", "3"]);
+  clearChrome();
+});
+
 test("关掉一个级别的开关＝给容器加隐藏类", async () => {
   installChrome({ runtime: { getURL: (p: string) => p } });
   const dom = page("");

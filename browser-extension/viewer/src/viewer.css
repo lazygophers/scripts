@@ -191,6 +191,10 @@ html.lfv-on .lfv-code {
   padding: 1.5rem 0;
 }
 
+html.lfv-on.lfv-no-line-numbers .lfv-code {
+  grid-template-columns: 1fr;
+}
+
 html.lfv-on .lfv-code .lfv-text {
   margin: 0;
   padding: 0 2.5rem 0 1rem;
@@ -201,6 +205,49 @@ html.lfv-on .lfv-code .lfv-text {
 
 html.lfv-on .lfv-code .lfv-text code {
   font: inherit;
+}
+
+html.lfv-on.lfv-no-line-numbers .lfv-gutter {
+  display: none;
+}
+
+/* markdown 文档视图的行号：每个顶层块左缘外挂自己的源起始行，跟块走不跟行走。
+   用 ::after 不用 ::before——press/console 主题把标题的 ::before 占成了 "# " 前缀。 */
+html.lfv-on .lfv-md > [data-line] {
+  position: relative;
+}
+
+html.lfv-on .lfv-md > [data-line]::after {
+  content: attr(data-line);
+  position: absolute;
+  top: 0;
+  left: -0.5rem;
+  transform: translateX(-100%);
+  color: var(--muted-foreground);
+  font: 12px / 1.7 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  /* 行号不该进剪贴板：选不中就复制不走。 */
+  user-select: none;
+}
+
+/* pre 自己滚动，负偏移会被裁掉，行号改挂在自己的内边距里。 */
+html.lfv-on .lfv-md > pre[data-line]::after {
+  left: 0.25rem;
+  transform: none;
+}
+
+html.lfv-on.lfv-no-line-numbers .lfv-md > [data-line]::after {
+  content: none;
+}
+
+/* csv 的行号格：跟行走，排序换位也不乱号。 */
+html.lfv-on .lfv-row-no {
+  color: var(--muted-foreground);
+  text-align: right;
+  user-select: none;
+}
+
+html.lfv-on.lfv-no-line-numbers .lfv-row-no {
+  display: none;
 }
 
 html.lfv-on .lfv-gutter {
@@ -815,13 +862,24 @@ html.lfv-on .lfv-log-filter {
    消息长短不会把时间那一列挤歪。 */
 html.lfv-on .lfv-log {
   display: grid;
-  grid-template-columns: max-content max-content 1fr;
+  grid-template-columns: max-content max-content max-content 1fr;
   gap: 0 1rem;
   font: 13px / 1.7 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 
 html.lfv-on .lfv-log-row {
   display: contents;
+}
+
+/* 行号列：和代码视图的 gutter 一个待遇——选不中、关掉行号就整列消失。 */
+html.lfv-on .lfv-log-no {
+  color: var(--muted-foreground);
+  text-align: right;
+  user-select: none;
+}
+
+html.lfv-on.lfv-no-line-numbers .lfv-log-no {
+  display: none;
 }
 
 html.lfv-on .lfv-log-time {
@@ -1191,17 +1249,6 @@ html.lfv-on .lfv-hit-current {
   font: inherit;
   text-align: left;
   cursor: pointer;
-}
-
-.lfv-theme-card {
-  display: grid;
-  gap: 0.25rem;
-}
-
-.lfv-theme-card > a {
-  color: var(--muted-foreground);
-  font-size: 0.75rem;
-  overflow-wrap: anywhere;
 }
 
 .lfv-theme[aria-pressed="true"] {

@@ -34,6 +34,8 @@ const KEY = "viewer-settings";
 export type Settings = {
   /** 会被浏览器下载的本地文本文件，改为在扩展自己的展示页里打开。默认关。 */
   force: boolean;
+  /** 在代码视图中显示行号。 */
+  lineNumbers: boolean;
   /** 选中的配色。`"custom"` 表示用下面那套自己调的。 */
   theme: Selection;
   /** 选中的风格（版面）。配色和风格互相独立，可以任意搭。 */
@@ -44,6 +46,7 @@ export type Settings = {
 
 const DEFAULTS: Settings = {
   force: false,
+  lineNumbers: true,
   theme: DEFAULT_PALETTE,
   style: DEFAULT_STYLE,
   custom: DEFAULT_CUSTOM,
@@ -78,11 +81,10 @@ async function writeNow(patch: Partial<Settings>): Promise<Settings> {
 }
 
 /**
- * 设置一变就回调，用来让**已经开着的那些页面**跟着换主题。
+ * 设置一变就回调，用来让已经开着的页面跟上主题和行号设置。
  *
- * 主题是「我喜欢什么」而不是「这一页什么样」，所以是全局的：在任意一页切一次，
- * 其余标签页立刻跟上（用户 2026-09-18 选定）。`chrome.storage` 的变更事件本来就
- * 跨标签页广播，不用自己做消息通道。
+ * 这些都是全局偏好：在任意一页切一次，其余标签页立刻跟上。
+ * `chrome.storage` 的变更事件本来就跨标签页广播，不用自己做消息通道。
  */
 export function onSettingsChange(handler: (settings: Settings) => void): void {
   chrome.storage.onChanged.addListener((changes, area) => {
@@ -123,10 +125,20 @@ export async function renderSettings(doc: Document): Promise<void> {
   const hello = doc.getElementById("lfv-welcome") as HTMLElement;
   hello.hidden = !new URL(doc.URL).searchParams.has("welcome");
 
+  const settings = await readSettings();
   const force = doc.getElementById("lfv-force") as HTMLInputElement;
-  force.checked = (await readSettings()).force;
+  force.checked = settings.force;
   force.addEventListener("change", () => {
     void writeSettings({ force: force.checked });
+  });
+
+  const lineNumbers = doc.getElementById("lfv-line-numbers") as HTMLInputElement;
+  lineNumbers.checked = settings.lineNumbers;
+  lineNumbers.addEventListener("change", () => {
+    void writeSettings({ lineNumbers: lineNumbers.checked });
+  });
+  onSettingsChange((updated) => {
+    lineNumbers.checked = updated.lineNumbers;
   });
 
   await renderThemes(doc);
@@ -215,17 +227,7 @@ function fillCards(
 
       node.append(chip, text);
       node.addEventListener("click", () => pick(card.id));
-      if (!card.palette?.source) return node;
-
-      const wrapper = doc.createElement("div");
-      wrapper.className = "lfv-theme-card";
-      const source = doc.createElement("a");
-      source.href = card.palette.source.url;
-      source.target = "_blank";
-      source.rel = "noreferrer";
-      source.textContent = `${card.palette.source.label} · ${card.palette.source.license}`;
-      wrapper.append(node, source);
-      return wrapper;
+      return node;
     }),
   );
 }

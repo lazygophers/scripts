@@ -158,6 +158,9 @@ const math: MarkedExtension = {
   })),
 };
 
+/** 脚注方言单独拎出来：marked-footnote 的块 tokenizer 一被调就会污染共享状态（见 markdown.ts）。 */
+const FOOTNOTES = markedFootnote({ refMarkers: true });
+
 /** 全部方言，直接摊给 `new Marked(...)`。 */
 export const DIALECTS: MarkedExtension[] = [
   wikilink,
@@ -165,5 +168,10 @@ export const DIALECTS: MarkedExtension[] = [
   math,
   definitionList,
   admonition,
-  markedFootnote({ refMarkers: true }),
+  FOOTNOTES,
 ];
+
+/** 去掉脚注的方言：给只数行数、不渲染的 lexer 用。 */
+export const DIALECTS_WITHOUT_FOOTNOTES: MarkedExtension[] = DIALECTS.filter(
+  (dialect) => dialect !== FOOTNOTES,
+);
